@@ -93,13 +93,15 @@ export class TabManager extends EventEmitter {
     getOrderedTabsForServer = (serverId: string): UniqueView[] => {
         const order = this.tabOrder.get(serverId) || [];
         return order.map((tabId) => {
-            // Forcing this makes the type checker happy
-            const view = ViewManager.getView(tabId)!;
+            const view = ViewManager.getView(tabId);
+            if (!view) {
+                return undefined;
+            }
             return {
                 ...view.toUniqueView(),
                 isDisabled: !ServerManager.getServer(view.serverId)?.isLoggedIn && !ViewManager.isPrimaryView(view.id),
             };
-        }).filter((tab) => tab !== undefined);
+        }).filter((tab): tab is UniqueView & {isDisabled: boolean} => tab !== undefined);
     };
 
     getCurrentTabForServer = (serverId: string) => {
@@ -142,6 +144,23 @@ export class TabManager extends EventEmitter {
     updateTabOrder = (serverId: string, viewIds: string[]) => {
         log.debug('updateTabOrder', {serverId, viewIds});
 
+        // Only accept IDs for views that exist, belong to the target server, and are TAB type
+        const sanitizedIds = viewIds.filter((id) => {
+            const view = ViewManager.getView(id);
+            return view && view.serverId === serverId && view.type === ViewType.TAB;
+        });
+
+        // Append any target-server tabs not present in the input list
+        const allServerTabs = ViewManager.getViewsByServerId(serverId)
+            .filter((view) => view.type === ViewType.TAB)
+            .map((view) => view.id);
+        const missingTabs = allServerTabs.filter((id) => !sanitizedIds.includes(id));
+        const finalOrder = [...sanitizedIds, ...missingTabs];
+
+        this.commitTabOrder(serverId, finalOrder);
+    };
+
+    private commitTabOrder = (serverId: string, viewIds: string[]) => {
         if (viewIds.length === 0) {
             this.tabOrder.delete(serverId);
         } else {
@@ -275,7 +294,8 @@ export class TabManager extends EventEmitter {
     private unregisterTab = (viewId: string, serverId: string) => {
         const tabOrder = this.tabOrder.get(serverId);
         if (tabOrder) {
-            this.updateTabOrder(serverId, tabOrder.filter((tab) => tab !== viewId));
+            // Bypass sanitization to avoid re-appending views whose type is changing
+            this.commitTabOrder(serverId, tabOrder.filter((tab) => tab !== viewId));
         }
 
         this.emit(TAB_REMOVED, serverId, viewId);
