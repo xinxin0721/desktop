@@ -3,7 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 
-import {shell} from 'electron';
+import {app, shell} from 'electron';
 import {getDoNotDisturb as getDarwinDoNotDisturb} from 'macos-notification-state';
 
 import Config from 'common/config';
@@ -29,6 +29,7 @@ jest.mock('electron', () => {
         app: {
             getAppPath: jest.fn(),
             getPath: jest.fn(() => '/valid/downloads/path'),
+            startAccessingSecurityScopedResource: jest.fn(),
         },
         WebContentsView: jest.fn().mockImplementation(() => ({
             webContents: {
@@ -273,6 +274,70 @@ describe('main/downloadsManager', () => {
         Config.canUpgrade = false;
         dl.init();
         expect(dl.hasUpdate()).toBe(false);
+    });
+
+    describe('openFile', () => {
+        it('should not release bookmark until shell.openPath resolves', async () => {
+            const stopAccessing = jest.fn();
+            app.startAccessingSecurityScopedResource.mockReturnValue(stopAccessing);
+
+            let resolveOpenPath;
+            shell.openPath.mockImplementationOnce(() => new Promise((resolve) => {
+                resolveOpenPath = resolve;
+            }));
+
+            const dl = new DownloadsManager(JSON.stringify(downloadsJson));
+            dl.bookmarks.set('file1.txt', {originalPath: locationMock1, bookmark: 'test-bookmark'});
+
+            fs.existsSync.mockReturnValue(true);
+            path.parse.mockImplementation(() => ({base: 'file1.txt'}));
+
+            dl.openFile({type: 'file', filename: 'file1.txt', location: locationMock1});
+
+            // Bookmark stop should NOT be called while openPath is pending
+            expect(stopAccessing).not.toHaveBeenCalled();
+
+            resolveOpenPath('');
+            await new Promise(process.nextTick);
+
+            // Bookmark stop should be called after openPath resolves
+            expect(stopAccessing).toHaveBeenCalled();
+        });
+
+        it('should release bookmark and fall back to showFileInFolder when openPath rejects', async () => {
+            const stopAccessing = jest.fn();
+            app.startAccessingSecurityScopedResource.mockReturnValue(stopAccessing);
+
+            shell.openPath.mockImplementationOnce(() => Promise.reject(new Error('open failed')));
+
+            const dl = new DownloadsManager(JSON.stringify(downloadsJson));
+            dl.bookmarks.set('file1.txt', {originalPath: locationMock1, bookmark: 'test-bookmark'});
+
+            fs.existsSync.mockReturnValue(true);
+            path.parse.mockImplementation(() => ({base: 'file1.txt'}));
+
+            dl.openFile({type: 'file', filename: 'file1.txt', location: locationMock1});
+
+            await new Promise(process.nextTick);
+
+            // Bookmark stop should still be called on rejection
+            expect(stopAccessing).toHaveBeenCalled();
+
+            // Should fall back to showFileInFolder (showItemInFolder since file exists)
+            expect(shell.showItemInFolder).toHaveBeenCalledWith(locationMock1);
+        });
+
+        it('should not call startAccessingSecurityScopedResource when no bookmark exists', () => {
+            const dl = new DownloadsManager(JSON.stringify(downloadsJson));
+            shell.openPath.mockImplementationOnce(() => Promise.resolve(''));
+
+            fs.existsSync.mockReturnValue(true);
+            path.parse.mockImplementation(() => ({base: 'file1.txt'}));
+
+            dl.openFile({type: 'file', filename: 'file1.txt', location: locationMock1});
+
+            expect(app.startAccessingSecurityScopedResource).not.toHaveBeenCalled();
+        });
     });
 });
 

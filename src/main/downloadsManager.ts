@@ -286,8 +286,9 @@ export class DownloadsManager extends JsonFileManager<DownloadedItems> {
             shell.openPath(item.location).catch((err) => {
                 log.debug('openFileError', {err});
                 this.showFileInFolder(item);
+            }).finally(() => {
+                func?.();
             });
-            func?.();
         } else {
             log.debug('openFile', 'COULD_NOT_OPEN_FILE');
             this.markFileAsDeleted(item);
