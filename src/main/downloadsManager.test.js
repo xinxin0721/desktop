@@ -3,12 +3,14 @@
 import fs from 'fs';
 import path from 'path';
 
-import {shell} from 'electron';
+import {ipcMain, shell} from 'electron';
 import {getDoNotDisturb as getDarwinDoNotDisturb} from 'macos-notification-state';
 
 import Config from 'common/config';
 import {APP_UPDATE_KEY} from 'common/constants';
+import {UPDATE_DOWNLOADS_DROPDOWN} from 'common/communication';
 import {DownloadsManager} from 'main/downloadsManager';
+import MainWindow from 'app/mainWindow/mainWindow';
 
 const downloadLocationMock = '/path/to/downloads';
 const locationMock = '/some/dir/file.txt';
@@ -206,10 +208,34 @@ describe('main/downloadsManager', () => {
         expect(dl.fileSizes.size).toBe(0);
     });
 
+    it('should emit IPC via the same broadcast path for save and saveAll', async () => {
+        // Verify saveAll path (clearDownloadsDropDown uses saveAll)
+        const dl = new DownloadsManager(JSON.stringify(downloadsJson));
+        ipcMain.emit.mockClear();
+        MainWindow.sendToRenderer.mockClear();
+        dl.clearDownloadsDropDown();
+        expect(ipcMain.emit).toHaveBeenCalledWith(UPDATE_DOWNLOADS_DROPDOWN, true, dl.downloads);
+        expect(MainWindow.sendToRenderer).toHaveBeenCalledWith(UPDATE_DOWNLOADS_DROPDOWN, dl.downloads);
+
+        // Verify save path (handleNewDownload uses save via upsertFileToDownloads)
+        const dl2 = new DownloadsManager({});
+        path.parse.mockImplementation(() => ({base: 'file.txt'}));
+        dl2.willDownloadURLs.set('http://some-url.com/some-text.txt', {filePath: locationMock});
+        ipcMain.emit.mockClear();
+        MainWindow.sendToRenderer.mockClear();
+        await dl2.handleNewDownload({preventDefault: jest.fn()}, item, {id: 0, getURL: jest.fn(), downloadURL: jest.fn()});
+        expect(ipcMain.emit).toHaveBeenCalledWith(UPDATE_DOWNLOADS_DROPDOWN, true, dl2.downloads);
+        expect(MainWindow.sendToRenderer).toHaveBeenCalledWith(UPDATE_DOWNLOADS_DROPDOWN, dl2.downloads);
+    });
+
     it('should clear the downloads list', () => {
         const dl = new DownloadsManager(JSON.stringify(downloadsJson));
+        ipcMain.emit.mockClear();
+        MainWindow.sendToRenderer.mockClear();
         dl.clearDownloadsDropDown();
         expect(dl).toHaveProperty('downloads', {});
+        expect(ipcMain.emit).toHaveBeenCalledWith(UPDATE_DOWNLOADS_DROPDOWN, true, {});
+        expect(MainWindow.sendToRenderer).toHaveBeenCalledWith(UPDATE_DOWNLOADS_DROPDOWN, {});
     });
 
     it('should open downloads folder if file deleted', () => {

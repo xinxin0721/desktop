@@ -422,21 +422,23 @@ export class DownloadsManager extends JsonFileManager<DownloadedItems> {
         }
     };
 
-    private saveAll = (downloads: DownloadedItems): void => {
-        log.debug('saveAll');
-
-        this.downloads = downloads;
-        this.setJson(downloads);
+    private persistAndBroadcast = (): void => {
         ipcMain.emit(UPDATE_DOWNLOADS_DROPDOWN, true, this.downloads);
         MainWindow.sendToRenderer(UPDATE_DOWNLOADS_DROPDOWN, this.downloads);
+    };
+
+    private saveAll = (downloads: DownloadedItems): void => {
+        log.debug('saveAll');
+        this.downloads = downloads;
+        this.setJson(downloads);
+        this.persistAndBroadcast();
     };
 
     private save = (key: string, item: DownloadedItem) => {
         log.debug('save');
         this.downloads[key] = item;
         this.setValue(key, item);
-        ipcMain.emit(UPDATE_DOWNLOADS_DROPDOWN, true, this.downloads);
-        MainWindow.sendToRenderer(UPDATE_DOWNLOADS_DROPDOWN, this.downloads);
+        this.persistAndBroadcast();
     };
 
     private handleDownloadItemEvents = (item: DownloadItem, webContents: WebContents) => {
