@@ -399,5 +399,19 @@ describe('main/PermissionsManager', () => {
             expect(cb).toHaveBeenCalledWith(false);
             expect(dialog.showMessageBox).not.toHaveBeenCalled();
         });
+
+        it('PM-U08: should deny in test environment without showing dialog', async () => {
+            process.env.NODE_ENV = 'test';
+            const permissionsManager = new PermissionsManager('anyfile.json');
+            const cb = jest.fn();
+            await permissionsManager.handlePermissionRequest(
+                {id: 2},
+                'media',
+                cb,
+                {securityOrigin: 'http://anyurl.com'},
+            );
+            expect(dialog.showMessageBox).not.toHaveBeenCalled();
+            expect(cb).toHaveBeenCalledWith(false);
+        });
     });
 });

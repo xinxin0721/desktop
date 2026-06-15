@@ -2,6 +2,7 @@
 // See LICENSE.txt for license information.
 
 import type {
+    BrowserWindow,
     FilesystemPermissionRequest,
     IpcMainInvokeEvent,
     MediaAccessPermissionRequest,
@@ -121,126 +122,161 @@ export class PermissionsManager extends JsonFileManager<PermissionsByOrigin> {
     ) => {
         log.debug('doPermissionRequest', {webContentsId, permission});
 
-        // is the requested permission type supported?
         if (!supportedPermissionTypes.includes(permission)) {
             return false;
         }
 
-        // allow if the request is coming from the local renderer process instead of the remote one
-        const mainWindow = MainWindow.get();
-        if (mainWindow && webContentsId === mainWindow.webContents.id) {
+        if (this.isMainWindowRequest(webContentsId)) {
             return true;
         }
 
-        let url = details.requestingUrl;
-        if (permission === 'media' && details.securityOrigin) {
-            url = details.securityOrigin;
-        }
-
-        const parsedURL = parseURL(url);
+        const parsedURL = this.resolveRequestURL(permission, details);
         if (!parsedURL) {
             return false;
         }
 
-        let serverURL: URL | undefined;
-        if (CallsWidgetWindow.isCallsWidget(webContentsId)) {
-            serverURL = CallsWidgetWindow.getViewURL();
-        } else {
-            const view = WebContentsManager.getViewByWebContentsId(webContentsId);
-            if (!view) {
-                return false;
-            }
-            serverURL = WebContentsManager.getServerURLByViewId(view.id);
-        }
-
+        const serverURL = this.resolveServerURL(webContentsId);
         if (!serverURL) {
             return false;
         }
 
-        // For GPO servers, we always allow permissions since they are trusted
-        const serverHref = serverURL.href;
-        if (Config.registryData?.servers?.some((s) => parseURL(s.url)?.href === serverHref)) {
+        if (this.isGPOServer(serverURL)) {
             return true;
         }
 
-        // Exception for embedded videos such as YouTube
-        // We still want to ask permission to do this though
-        const isExternalFullscreen = permission === 'fullscreen' && parsedURL.origin !== serverURL.origin;
+        const isExtFullscreen = this.isExternalFullscreen(permission, parsedURL, serverURL);
 
-        // is the requesting url trusted?
-        if (!(isTrustedURL(parsedURL, serverURL) || (permission === 'media' && parsedURL.origin === serverURL.origin) || isExternalFullscreen)) {
+        if (!this.isRequestTrusted(parsedURL, serverURL, permission, isExtFullscreen)) {
             return false;
         }
 
-        // For certain permission types, we need to confirm with the user
-        if (authorizablePermissionTypes.includes(permission) || isExternalFullscreen) {
-            const currentPermission = this.json[parsedURL.origin]?.[permission];
-
-            // If previously allowed, just allow
-            if (currentPermission?.allowed) {
-                return true;
-            }
-
-            // If denied permanently, deny
-            if (currentPermission?.alwaysDeny) {
-                return false;
-            }
-
-            if (!mainWindow) {
-                return false;
-            }
-
-            // Make sure we don't pop multiple dialogs for the same permission check
-            const permissionKey = `${parsedURL.origin}:${permission}`;
-            if (this.inflightPermissionChecks.has(permissionKey)) {
-                return this.inflightPermissionChecks.get(permissionKey)!;
-            }
-
-            const promise = new Promise<boolean>((resolve) => {
-                if (process.env.NODE_ENV === 'test') {
-                    resolve(false);
-                    return;
-                }
-
-                // Show the dialog to ask the user
-                dialog.showMessageBox(mainWindow, {
-                    title: localizeMessage('main.permissionsManager.checkPermission.dialog.title', 'Permission Requested'),
-                    message: localizeMessage(`main.permissionsManager.checkPermission.dialog.message.${permission}`, '{appName} ({url}) is requesting the "{permission}" permission.', {appName: app.name, url: parsedURL.origin, permission, externalURL: details.externalURL}),
-                    detail: localizeMessage(`main.permissionsManager.checkPermission.dialog.detail.${permission}`, 'Would you like to grant {appName} this permission?', {appName: app.name}),
-                    type: 'question',
-                    buttons: [
-                        localizeMessage('label.deny', 'Deny'),
-                        localizeMessage('label.denyPermanently', 'Deny Permanently'),
-                        localizeMessage('label.allow', 'Allow'),
-                    ],
-                }).then(({response}) => {
-                    // Save their response
-                    const newPermission = {
-                        allowed: response === 2,
-                        alwaysDeny: (response === 1) ? true : undefined,
-                    };
-                    this.json[parsedURL.origin] = {
-                        ...this.json[parsedURL.origin],
-                        [permission]: newPermission,
-                    };
-                    this.writeToFile();
-
-                    this.inflightPermissionChecks.delete(permissionKey);
-
-                    if (response < 2) {
-                        resolve(false);
-                    }
-
-                    resolve(true);
-                });
-            });
-
-            this.inflightPermissionChecks.set(permissionKey, promise);
-            return promise;
+        if (this.needsAuthorizationPrompt(permission, isExtFullscreen)) {
+            return this.resolveAuthorizablePermission(parsedURL, permission, details);
         }
 
-        // We've checked everything so we're okay to grant the remaining cases
         return true;
+    };
+
+    private isMainWindowRequest = (webContentsId: number): boolean => {
+        const mainWindow = MainWindow.get();
+        return Boolean(mainWindow && webContentsId === mainWindow.webContents.id);
+    };
+
+    private resolveRequestURL = (permission: string, details: PermissionRequestHandlerHandlerDetails): URL | undefined => {
+        let url = details.requestingUrl;
+        if (permission === 'media' && details.securityOrigin) {
+            url = details.securityOrigin;
+        }
+        return parseURL(url);
+    };
+
+    private resolveServerURL = (webContentsId: number): URL | undefined => {
+        if (CallsWidgetWindow.isCallsWidget(webContentsId)) {
+            return CallsWidgetWindow.getViewURL() || undefined;
+        }
+        const view = WebContentsManager.getViewByWebContentsId(webContentsId);
+        if (!view) {
+            return undefined;
+        }
+        return WebContentsManager.getServerURLByViewId(view.id);
+    };
+
+    private isGPOServer = (serverURL: URL): boolean => {
+        const serverHref = serverURL.href;
+        return Boolean(Config.registryData?.servers?.some((s) => parseURL(s.url)?.href === serverHref));
+    };
+
+    private isExternalFullscreen = (permission: string, parsedURL: URL, serverURL: URL): boolean => {
+        return permission === 'fullscreen' && parsedURL.origin !== serverURL.origin;
+    };
+
+    private isRequestTrusted = (parsedURL: URL, serverURL: URL, permission: string, isExtFullscreen: boolean): boolean => {
+        return isTrustedURL(parsedURL, serverURL) ||
+            (permission === 'media' && parsedURL.origin === serverURL.origin) ||
+            isExtFullscreen;
+    };
+
+    private needsAuthorizationPrompt = (permission: string, isExtFullscreen: boolean): boolean => {
+        return authorizablePermissionTypes.includes(permission) || isExtFullscreen;
+    };
+
+    private checkSavedPermission = (origin: string, permission: string): boolean | undefined => {
+        const currentPermission = this.json[origin]?.[permission];
+        if (currentPermission?.allowed) {
+            return true;
+        }
+        if (currentPermission?.alwaysDeny) {
+            return false;
+        }
+        return undefined;
+    };
+
+    private resolveAuthorizablePermission = async (
+        parsedURL: URL,
+        permission: string,
+        details: PermissionRequestHandlerHandlerDetails,
+    ): Promise<boolean> => {
+        const saved = this.checkSavedPermission(parsedURL.origin, permission);
+        if (saved !== undefined) {
+            return saved;
+        }
+
+        const mainWindow = MainWindow.get();
+        if (!mainWindow) {
+            return false;
+        }
+
+        return this.promptAndSavePermission(mainWindow, parsedURL, permission, details);
+    };
+
+    private promptAndSavePermission = (
+        mainWindow: BrowserWindow,
+        parsedURL: URL,
+        permission: string,
+        details: PermissionRequestHandlerHandlerDetails,
+    ): Promise<boolean> => {
+        const permissionKey = `${parsedURL.origin}:${permission}`;
+        if (this.inflightPermissionChecks.has(permissionKey)) {
+            return this.inflightPermissionChecks.get(permissionKey)!;
+        }
+
+        const promise = new Promise<boolean>((resolve) => {
+            if (process.env.NODE_ENV === 'test') {
+                resolve(false);
+                return;
+            }
+
+            dialog.showMessageBox(mainWindow, {
+                title: localizeMessage('main.permissionsManager.checkPermission.dialog.title', 'Permission Requested'),
+                message: localizeMessage(`main.permissionsManager.checkPermission.dialog.message.${permission}`, '{appName} ({url}) is requesting the "{permission}" permission.', {appName: app.name, url: parsedURL.origin, permission, externalURL: details.externalURL}),
+                detail: localizeMessage(`main.permissionsManager.checkPermission.dialog.detail.${permission}`, 'Would you like to grant {appName} this permission?', {appName: app.name}),
+                type: 'question',
+                buttons: [
+                    localizeMessage('label.deny', 'Deny'),
+                    localizeMessage('label.denyPermanently', 'Deny Permanently'),
+                    localizeMessage('label.allow', 'Allow'),
+                ],
+            }).then(({response}) => {
+                this.savePermissionResponse(parsedURL.origin, permission, response);
+                this.inflightPermissionChecks.delete(permissionKey);
+                resolve(response >= 2);
+            });
+        });
+
+        this.inflightPermissionChecks.set(permissionKey, promise);
+        return promise;
+    };
+
+    private savePermissionResponse = (origin: string, permission: string, response: number) => {
+        const newPermission = {
+            allowed: response === 2,
+            alwaysDeny: (response === 1) ? true : undefined,
+        };
+        this.json[origin] = {
+            ...this.json[origin],
+            [permission]: newPermission,
+        };
+        this.writeToFile();
     };
 
     private openWindowsCameraPreferences = () => shell.openExternal('ms-settings:privacy-webcam');
