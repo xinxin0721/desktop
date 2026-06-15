@@ -24,6 +24,75 @@ import {getFormattedPathName, isInternalURL, parseURL} from 'common/utils/url';
 import type {ConfigServer, Server} from 'types/config';
 import type {RemoteInfo} from 'types/server';
 
+export type InitialServerEntry = {
+    server: Server;
+    isPredefined: boolean;
+};
+
+export type InitialServerListResult = {
+    servers: InitialServerEntry[];
+    currentServerIndex: number;
+};
+
+export function buildInitialServerList(
+    predefinedServers: Server[],
+    localServers: ConfigServer[],
+    enableServerManagement: boolean,
+    lastActiveServer: number | undefined,
+): InitialServerListResult {
+    // Predefined servers not present in local config go first
+    const unorderedPredefinedServers = predefinedServers.filter((server) =>
+        !localServers.some((localServer) =>
+            localServer.isPredefined && parseURL(localServer.url)?.toString() === parseURL(server.url)?.toString()));
+
+    // Remaining servers sorted by order
+    const restOfServers: ConfigServer[] = [];
+    if (enableServerManagement) {
+        restOfServers.push(...localServers.filter((server) => !server.isPredefined));
+    }
+    restOfServers.push(
+        ...localServers.map((server) => {
+            if (!server.isPredefined) {
+                return undefined;
+            }
+            const predefinedServer = predefinedServers.find((ps) =>
+                parseURL(ps.url)?.toString() === parseURL(server.url)?.toString());
+            if (!predefinedServer) {
+                return undefined;
+            }
+            return {
+                ...server,
+                name: predefinedServer.name,
+            };
+        }).filter((server): server is ConfigServer => server !== undefined),
+    );
+    restOfServers.sort((a, b) => a.order - b.order);
+
+    // Combine: unordered predefined first, then rest
+    const combined: InitialServerEntry[] = [
+        ...unorderedPredefinedServers.map((server) => ({server, isPredefined: true})),
+        ...restOfServers.map((server) => ({server: {name: server.name, url: server.url}, isPredefined: server.isPredefined ?? false})),
+    ];
+
+    // Deduplicate: predefined version wins
+    const uniqueServers = new Map<string, InitialServerEntry>();
+    combined.forEach((entry) => {
+        const urlStr = parseURL(entry.server.url)?.toString() ?? entry.server.url;
+        if (!uniqueServers.has(urlStr) || entry.isPredefined) {
+            uniqueServers.set(urlStr, entry);
+        }
+    });
+    const servers = [...uniqueServers.values()];
+
+    // Clamp lastActiveServer to valid range
+    let currentServerIndex = lastActiveServer ?? 0;
+    if (currentServerIndex > servers.length - 1) {
+        currentServerIndex = servers.length - 1;
+    }
+
+    return {servers, currentServerIndex};
+}
+
 const log = new Logger('ServerManager');
 
 export class ServerManager extends EventEmitter {
@@ -296,65 +365,18 @@ export class ServerManager extends EventEmitter {
         this.serverOrder = [];
         this.currentServerId = undefined;
 
-        // Add the servers from the config
-        let initialServers: MattermostServer[] = [];
-
-        // Add the unordered predefined servers first
-        const unorderedPredefinedServers = Config.predefinedServers.filter((server) =>
-            !Config.localServers.some((localServer) =>
-                localServer.isPredefined && parseURL(localServer.url)?.toString() === parseURL(server.url)?.toString()));
-
-        // Then add the rest of the servers, sorted by order
-        const restOfServers: ConfigServer[] = [];
-        if (Config.enableServerManagement) {
-            restOfServers.push(...Config.localServers.filter((server) => !server.isPredefined));
-        }
-        restOfServers.push(
-            ...Config.localServers.map((server) => {
-                if (!server.isPredefined) {
-                    return undefined;
-                }
-                const predefinedServer = Config.predefinedServers.find((predefinedServer) =>
-                    parseURL(predefinedServer.url)?.toString() === parseURL(server.url)?.toString());
-                if (!predefinedServer) {
-                    return undefined;
-                }
-                return {
-                    ...server,
-                    name: predefinedServer.name,
-                };
-            }).filter((server): server is ConfigServer => server !== undefined),
+        const {servers, currentServerIndex} = buildInitialServerList(
+            Config.predefinedServers,
+            Config.localServers,
+            Config.enableServerManagement,
+            Config.lastActiveServer,
         );
-        restOfServers.sort((a, b) => a.order - b.order);
 
-        unorderedPredefinedServers.forEach((server) => {
-            initialServers.push(this.createServer(server, true));
+        servers.forEach(({server, isPredefined}, index) => {
+            const mattermostServer = this.createServer(server, isPredefined);
+            this.addServerToMap(mattermostServer, currentServerIndex === index, false);
         });
-        restOfServers.forEach((server) => {
-            initialServers.push(this.createServer(server, server.isPredefined ?? false));
-        });
-
-        initialServers = this.filterOutDuplicateServers(initialServers);
-
-        // Set the current server based on config if the user last used a local server
-        // Otherwise, just use the first server
-        let currentServerIndex = Config.lastActiveServer ?? 0;
-        if (currentServerIndex > initialServers.length - 1) {
-            currentServerIndex = initialServers.length - 1;
-        }
-
-        initialServers.forEach((server, index) => this.addServerToMap(server, currentServerIndex === index, false));
         this.persistServers();
-    };
-
-    private filterOutDuplicateServers = (servers: MattermostServer[]) => {
-        const uniqueServers = new Map<string, MattermostServer>();
-        servers.forEach((server) => {
-            if (!uniqueServers.has(`${server.url.toString()}`) || server.isPredefined) {
-                uniqueServers.set(`${server.url.toString()}`, server);
-            }
-        });
-        return [...uniqueServers.values()];
     };
 
     private persistServers = () => {
