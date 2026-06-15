@@ -26,6 +26,69 @@ import type {RemoteInfo} from 'types/server';
 
 const log = new Logger('ServerManager');
 
+export function filterOutDuplicateURLServers(servers: MattermostServer[]): MattermostServer[] {
+    const uniqueServers = new Map<string, MattermostServer>();
+    servers.forEach((server) => {
+        if (!uniqueServers.has(`${server.url.toString()}`) || server.isPredefined) {
+            uniqueServers.set(`${server.url.toString()}`, server);
+        }
+    });
+    return [...uniqueServers.values()];
+}
+
+export function buildInitialServerList(config: {
+    predefinedServers: Server[];
+    localServers: ConfigServer[];
+    enableServerManagement: boolean;
+    lastActiveServer?: number;
+}): {servers: MattermostServer[]; currentServerIndex: number} {
+    const {predefinedServers, localServers, enableServerManagement, lastActiveServer} = config;
+
+    // Predefined servers NOT overridden by a local predefined entry
+    const unorderedPredefinedServers = predefinedServers.filter((server) =>
+        !localServers.some((localServer) =>
+            localServer.isPredefined && parseURL(localServer.url)?.toString() === parseURL(server.url)?.toString()));
+
+    // Collect servers that have an explicit order
+    const restOfServers: ConfigServer[] = [];
+    if (enableServerManagement) {
+        restOfServers.push(...localServers.filter((server) => !server.isPredefined));
+    }
+    restOfServers.push(
+        ...localServers.map<ConfigServer | undefined>((server) => {
+            if (!server.isPredefined) {
+                return undefined;
+            }
+            const predefinedServer = predefinedServers.find((ps) =>
+                parseURL(ps.url)?.toString() === parseURL(server.url)?.toString());
+            if (!predefinedServer) {
+                return undefined;
+            }
+            return {...server, name: predefinedServer.name};
+        }).filter((server): server is ConfigServer => server !== undefined),
+    );
+    restOfServers.sort((a, b) => a.order - b.order);
+
+    // Build MattermostServer instances: unordered predefined first, then sorted rest
+    let servers: MattermostServer[] = [];
+    unorderedPredefinedServers.forEach((server) => {
+        servers.push(new MattermostServer(server, true));
+    });
+    restOfServers.forEach((server) => {
+        servers.push(new MattermostServer(server, server.isPredefined ?? false));
+    });
+
+    servers = filterOutDuplicateURLServers(servers);
+
+    // Clamp lastActiveServer to valid range
+    let currentServerIndex = lastActiveServer ?? 0;
+    if (currentServerIndex > servers.length - 1) {
+        currentServerIndex = Math.max(0, servers.length - 1);
+    }
+
+    return {servers, currentServerIndex};
+}
+
 export class ServerManager extends EventEmitter {
     private servers: Map<string, MattermostServer>;
     private remoteInfo: Map<string, RemoteInfo>;
@@ -296,65 +359,15 @@ export class ServerManager extends EventEmitter {
         this.serverOrder = [];
         this.currentServerId = undefined;
 
-        // Add the servers from the config
-        let initialServers: MattermostServer[] = [];
-
-        // Add the unordered predefined servers first
-        const unorderedPredefinedServers = Config.predefinedServers.filter((server) =>
-            !Config.localServers.some((localServer) =>
-                localServer.isPredefined && parseURL(localServer.url)?.toString() === parseURL(server.url)?.toString()));
-
-        // Then add the rest of the servers, sorted by order
-        const restOfServers: ConfigServer[] = [];
-        if (Config.enableServerManagement) {
-            restOfServers.push(...Config.localServers.filter((server) => !server.isPredefined));
-        }
-        restOfServers.push(
-            ...Config.localServers.map((server) => {
-                if (!server.isPredefined) {
-                    return undefined;
-                }
-                const predefinedServer = Config.predefinedServers.find((predefinedServer) =>
-                    parseURL(predefinedServer.url)?.toString() === parseURL(server.url)?.toString());
-                if (!predefinedServer) {
-                    return undefined;
-                }
-                return {
-                    ...server,
-                    name: predefinedServer.name,
-                };
-            }).filter((server): server is ConfigServer => server !== undefined),
-        );
-        restOfServers.sort((a, b) => a.order - b.order);
-
-        unorderedPredefinedServers.forEach((server) => {
-            initialServers.push(this.createServer(server, true));
+        const {servers: initialServers, currentServerIndex} = buildInitialServerList({
+            predefinedServers: Config.predefinedServers,
+            localServers: Config.localServers,
+            enableServerManagement: Config.enableServerManagement,
+            lastActiveServer: Config.lastActiveServer,
         });
-        restOfServers.forEach((server) => {
-            initialServers.push(this.createServer(server, server.isPredefined ?? false));
-        });
-
-        initialServers = this.filterOutDuplicateServers(initialServers);
-
-        // Set the current server based on config if the user last used a local server
-        // Otherwise, just use the first server
-        let currentServerIndex = Config.lastActiveServer ?? 0;
-        if (currentServerIndex > initialServers.length - 1) {
-            currentServerIndex = initialServers.length - 1;
-        }
 
         initialServers.forEach((server, index) => this.addServerToMap(server, currentServerIndex === index, false));
         this.persistServers();
-    };
-
-    private filterOutDuplicateServers = (servers: MattermostServer[]) => {
-        const uniqueServers = new Map<string, MattermostServer>();
-        servers.forEach((server) => {
-            if (!uniqueServers.has(`${server.url.toString()}`) || server.isPredefined) {
-                uniqueServers.set(`${server.url.toString()}`, server);
-            }
-        });
-        return [...uniqueServers.values()];
     };
 
     private persistServers = () => {

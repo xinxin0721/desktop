@@ -5,7 +5,7 @@ import Config from 'common/config';
 import {parseURL, isInternalURL} from 'common/utils/url';
 import Utils from 'common/utils/util';
 
-import {ServerManager} from './serverManager';
+import {ServerManager, buildInitialServerList, filterOutDuplicateURLServers} from './serverManager';
 
 jest.mock('common/config', () => {
     const mock = {
@@ -471,6 +471,227 @@ describe('common/servers/serverManager', () => {
 
             const names = serverManager.getOrderedServers().map((s) => s.name);
             expect(names).toEqual(['Predefined', 'Predefined 2']);
+        });
+    });
+
+    describe('buildInitialServerList', () => {
+        beforeEach(() => {
+            parseURL.mockImplementation((url) => new URL(url));
+        });
+
+        afterEach(() => {
+            jest.clearAllMocks();
+        });
+
+        it('should sort local servers by order field', () => {
+            const {servers} = buildInitialServerList({
+                predefinedServers: [],
+                localServers: [
+                    {name: 'Third', url: 'http://third.com', order: 2, isPredefined: false},
+                    {name: 'First', url: 'http://first.com', order: 0, isPredefined: false},
+                    {name: 'Second', url: 'http://second.com', order: 1, isPredefined: false},
+                ],
+                enableServerManagement: true,
+            });
+
+            expect(servers.map((s) => s.name)).toEqual(['First', 'Second', 'Third']);
+        });
+
+        it('should place unordered predefined servers before sorted local servers', () => {
+            const {servers} = buildInitialServerList({
+                predefinedServers: [
+                    {name: 'Predefined Only', url: 'http://predefined-only.com'},
+                ],
+                localServers: [
+                    {name: 'Local Second', url: 'http://local-2.com', order: 1, isPredefined: false},
+                    {name: 'Local First', url: 'http://local-1.com', order: 0, isPredefined: false},
+                ],
+                enableServerManagement: true,
+            });
+
+            const names = servers.map((s) => s.name);
+            expect(names[0]).toBe('Predefined Only');
+            expect(names.slice(1)).toEqual(['Local First', 'Local Second']);
+        });
+
+        it('should sort predefined-in-local servers with non-predefined by order', () => {
+            const {servers} = buildInitialServerList({
+                predefinedServers: [
+                    {name: 'Predefined A', url: 'http://predefined-a.com'},
+                    {name: 'Predefined B', url: 'http://predefined-b.com'},
+                ],
+                localServers: [
+                    {name: 'Predefined B', url: 'http://predefined-b.com', order: 1, isPredefined: true},
+                    {name: 'Local', url: 'http://local.com', order: 2, isPredefined: false},
+                    {name: 'Predefined A', url: 'http://predefined-a.com', order: 0, isPredefined: true},
+                ],
+                enableServerManagement: true,
+            });
+
+            expect(servers.map((s) => s.name)).toEqual(['Predefined A', 'Predefined B', 'Local']);
+        });
+
+        it('should override name from predefined config for predefined-in-local servers', () => {
+            const {servers} = buildInitialServerList({
+                predefinedServers: [
+                    {name: 'Official Name', url: 'http://predefined.com'},
+                ],
+                localServers: [
+                    {name: 'Stale Name', url: 'http://predefined.com', order: 0, isPredefined: true},
+                ],
+                enableServerManagement: true,
+            });
+
+            expect(servers[0].name).toBe('Official Name');
+            expect(servers[0].isPredefined).toBe(true);
+        });
+
+        it('should let predefined server win when a non-predefined server shares the same URL', () => {
+            const {servers} = buildInitialServerList({
+                predefinedServers: [
+                    {name: 'Predefined', url: 'http://same-url.com'},
+                ],
+                localServers: [
+                    {name: 'User Added', url: 'http://same-url.com', order: 0, isPredefined: false},
+                ],
+                enableServerManagement: true,
+            });
+
+            expect(servers.length).toBe(1);
+            expect(servers[0].name).toBe('Predefined');
+            expect(servers[0].isPredefined).toBe(true);
+        });
+
+        it('should let predefined-in-local win over non-predefined with same URL', () => {
+            const {servers} = buildInitialServerList({
+                predefinedServers: [
+                    {name: 'Predefined', url: 'http://predefined.com'},
+                    {name: 'Predefined 2', url: 'http://predefined2.com'},
+                ],
+                localServers: [
+                    {name: 'Predefined Local', url: 'http://predefined2.com', order: 1, isPredefined: true},
+                    {name: 'Local', url: 'http://predefined.com', order: 0, isPredefined: false},
+                ],
+                enableServerManagement: true,
+            });
+
+            expect(servers.map((s) => s.name)).toEqual(['Predefined', 'Predefined 2']);
+        });
+
+        it('should default currentServerIndex to 0 when lastActiveServer is undefined', () => {
+            const {currentServerIndex} = buildInitialServerList({
+                predefinedServers: [],
+                localServers: [
+                    {name: 'Server', url: 'http://server.com', order: 0, isPredefined: false},
+                ],
+                enableServerManagement: true,
+                lastActiveServer: undefined,
+            });
+
+            expect(currentServerIndex).toBe(0);
+        });
+
+        it('should clamp currentServerIndex to last server when lastActiveServer is out of bounds', () => {
+            const {servers, currentServerIndex} = buildInitialServerList({
+                predefinedServers: [],
+                localServers: [
+                    {name: 'A', url: 'http://a.com', order: 0, isPredefined: false},
+                    {name: 'B', url: 'http://b.com', order: 1, isPredefined: false},
+                ],
+                enableServerManagement: true,
+                lastActiveServer: 10,
+            });
+
+            expect(servers.length).toBe(2);
+            expect(currentServerIndex).toBe(1);
+        });
+
+        it('should exclude non-predefined local servers when enableServerManagement is false', () => {
+            const {servers} = buildInitialServerList({
+                predefinedServers: [
+                    {name: 'Predefined', url: 'http://predefined.com'},
+                ],
+                localServers: [
+                    {name: 'User Server', url: 'http://user.com', order: 0, isPredefined: false},
+                    {name: 'Predefined Local', url: 'http://predefined.com', order: 1, isPredefined: true},
+                ],
+                enableServerManagement: false,
+            });
+
+            // Only the predefined-in-local entry should survive (non-predefined dropped)
+            expect(servers.length).toBe(1);
+            expect(servers[0].name).toBe('Predefined');
+        });
+
+        it('should return empty list and index 0 when no servers are configured', () => {
+            const {servers, currentServerIndex} = buildInitialServerList({
+                predefinedServers: [],
+                localServers: [],
+                enableServerManagement: true,
+            });
+
+            expect(servers).toEqual([]);
+            expect(currentServerIndex).toBe(0);
+        });
+
+        it('should set currentServerIndex to the correct server in the ordered list', () => {
+            const {servers, currentServerIndex} = buildInitialServerList({
+                predefinedServers: [
+                    {name: 'Predefined', url: 'http://predefined.com'},
+                ],
+                localServers: [
+                    {name: 'First', url: 'http://first.com', order: 0, isPredefined: false},
+                    {name: 'Second', url: 'http://second.com', order: 1, isPredefined: false},
+                ],
+                enableServerManagement: true,
+                lastActiveServer: 2,
+            });
+
+            // Order: Predefined, First, Second → index 2 = Second
+            expect(servers.map((s) => s.name)).toEqual(['Predefined', 'First', 'Second']);
+            expect(currentServerIndex).toBe(2);
+            expect(servers[currentServerIndex].name).toBe('Second');
+        });
+    });
+
+    describe('filterOutDuplicateURLServers', () => {
+        beforeEach(() => {
+            parseURL.mockImplementation((url) => new URL(url));
+        });
+
+        it('should keep predefined server when a non-predefined server has the same URL', () => {
+            const predefined = new (require('common/servers/MattermostServer').MattermostServer)(
+                {name: 'Predefined', url: 'http://same.com'},
+                true,
+            );
+            const userServer = new (require('common/servers/MattermostServer').MattermostServer)(
+                {name: 'User', url: 'http://same.com'},
+                false,
+            );
+
+            const result = filterOutDuplicateURLServers([userServer, predefined]);
+            expect(result.length).toBe(1);
+            expect(result[0].name).toBe('Predefined');
+        });
+
+        it('should keep first seen server when two non-predefined servers share a URL', () => {
+            const {MattermostServer} = require('common/servers/MattermostServer');
+            const first = new MattermostServer({name: 'First', url: 'http://dup.com'}, false);
+            const second = new MattermostServer({name: 'Second', url: 'http://dup.com'}, false);
+
+            const result = filterOutDuplicateURLServers([first, second]);
+            expect(result.length).toBe(1);
+            expect(result[0].name).toBe('First');
+        });
+
+        it('should preserve servers with unique URLs', () => {
+            const {MattermostServer} = require('common/servers/MattermostServer');
+            const a = new MattermostServer({name: 'A', url: 'http://a.com'}, false);
+            const b = new MattermostServer({name: 'B', url: 'http://b.com'}, false);
+
+            const result = filterOutDuplicateURLServers([a, b]);
+            expect(result.length).toBe(2);
+            expect(result.map((s) => s.name)).toEqual(['A', 'B']);
         });
     });
 });
