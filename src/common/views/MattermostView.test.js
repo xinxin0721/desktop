@@ -126,6 +126,24 @@ describe('MattermostView', () => {
             expect(view.getLoadingURL().toString()).toBe('https://test.com/channels/town-square');
         });
 
+        it('should append path without leading slash to subpath server URL', () => {
+            mockServer.url = new URL('https://test.com/mattermost');
+            const view = new MattermostView(mockServer, ViewType.TAB, 'channels/town-square');
+            expect(view.getLoadingURL().toString()).toBe('https://test.com/mattermost/channels/town-square');
+        });
+
+        it('should append path with leading slash to subpath server URL', () => {
+            mockServer.url = new URL('https://test.com/mattermost');
+            const view = new MattermostView(mockServer, ViewType.TAB, '/channels/town-square');
+            expect(view.getLoadingURL().toString()).toBe('https://test.com/mattermost/channels/town-square');
+        });
+
+        it('should append path to nested subpath server URL', () => {
+            mockServer.url = new URL('https://test.com/mattermost/subdir');
+            const view = new MattermostView(mockServer, ViewType.TAB, 'channels/town-square');
+            expect(view.getLoadingURL().toString()).toBe('https://test.com/mattermost/subdir/channels/town-square');
+        });
+
         it('should call isInternalURL with the constructed URL and server URL', () => {
             mockServer.url = new URL('https://test.com/');
             const view = new MattermostView(mockServer, ViewType.TAB, '/channels/town-square');
