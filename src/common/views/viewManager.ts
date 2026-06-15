@@ -21,6 +21,7 @@ import {Logger} from 'common/log';
 import type {MattermostServer} from 'common/servers/MattermostServer';
 import ServerManager from 'common/servers/serverManager';
 import {MattermostView, ViewType} from 'common/views/MattermostView';
+import {formatViewTitle} from 'common/views/viewTitle';
 
 const log = new Logger('ViewManager');
 
@@ -48,31 +49,9 @@ export class ViewManager extends EventEmitter {
         if (!view) {
             return '';
         }
-        const {channelName, teamName, serverName} = view.title;
-
-        if (view.props?.titleTemplate) {
-            return view.props.titleTemplate.
-                replace('{channelName}', channelName ?? '').
-                replace('{teamName}', teamName ?? '').
-                replace('{serverName}', serverName ?? '');
-        }
-
-        let title = '';
-        if (channelName) {
-            if (teamName && [...this.views.values()].some((v) => v.id !== view.id && v.title.channelName === channelName)) {
-                title = `${channelName} - ${teamName}`;
-            } else {
-                title = channelName;
-            }
-        } else {
-            title = teamName ?? serverName;
-        }
-
-        if (view.type === ViewType.WINDOW) {
-            title = `${serverName} - ${title}`;
-        }
-
-        return title;
+        const isDuplicateChannel = !!view.title.channelName &&
+            [...this.views.values()].some((v) => v.id !== view.id && v.title.channelName === view.title.channelName);
+        return formatViewTitle(view.title, view.props?.titleTemplate, isDuplicateChannel, view.type);
     };
 
     getViewsByServerId = (serverId: string) => {

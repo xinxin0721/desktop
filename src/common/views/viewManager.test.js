@@ -14,6 +14,7 @@ import {
 } from 'common/communication';
 import ServerManager from 'common/servers/serverManager';
 import {ViewType} from 'common/views/MattermostView';
+import {formatViewTitle} from 'common/views/viewTitle';
 
 import {ViewManager} from './viewManager';
 
@@ -488,6 +489,154 @@ describe('ViewManager', () => {
 
             const result = viewManager.getViewTitle(view.id);
             expect(result).toBe('Static Title');
+        });
+    });
+});
+
+describe('formatViewTitle', () => {
+    describe('with titleTemplate', () => {
+        it('should replace all placeholders in the template', () => {
+            const result = formatViewTitle(
+                {channelName: 'General', teamName: 'Engineering', serverName: 'Test Server'},
+                '{channelName} - {teamName} - {serverName}',
+                false,
+                ViewType.TAB,
+            );
+            expect(result).toBe('General - Engineering - Test Server');
+        });
+
+        it('should replace missing values with empty string', () => {
+            const result = formatViewTitle(
+                {channelName: 'General', serverName: 'Test Server'},
+                '{channelName} - {teamName} - {serverName}',
+                false,
+                ViewType.TAB,
+            );
+            expect(result).toBe('General -  - Test Server');
+        });
+
+        it('should handle template with no placeholders', () => {
+            const result = formatViewTitle(
+                {channelName: 'General', teamName: 'Engineering', serverName: 'Test Server'},
+                'Static Title',
+                false,
+                ViewType.TAB,
+            );
+            expect(result).toBe('Static Title');
+        });
+
+        it('should handle complex template format', () => {
+            const result = formatViewTitle(
+                {channelName: 'General', teamName: 'Engineering', serverName: 'Test Server'},
+                '[{serverName}] {teamName} > {channelName}',
+                false,
+                ViewType.TAB,
+            );
+            expect(result).toBe('[Test Server] Engineering > General');
+        });
+    });
+
+    describe('without titleTemplate (default behavior)', () => {
+        it('should return channelName when only channelName is set', () => {
+            const result = formatViewTitle(
+                {channelName: 'General', serverName: 'Test Server'},
+                undefined,
+                false,
+                ViewType.TAB,
+            );
+            expect(result).toBe('General');
+        });
+
+        it('should return teamName when only teamName is set', () => {
+            const result = formatViewTitle(
+                {teamName: 'Engineering', serverName: 'Test Server'},
+                undefined,
+                false,
+                ViewType.TAB,
+            );
+            expect(result).toBe('Engineering');
+        });
+
+        it('should return serverName when neither channelName nor teamName is set', () => {
+            const result = formatViewTitle(
+                {serverName: 'Test Server'},
+                undefined,
+                false,
+                ViewType.TAB,
+            );
+            expect(result).toBe('Test Server');
+        });
+
+        it('should return channelName when channelName and teamName are set and not duplicate', () => {
+            const result = formatViewTitle(
+                {channelName: 'General', teamName: 'Engineering', serverName: 'Test Server'},
+                undefined,
+                false,
+                ViewType.TAB,
+            );
+            expect(result).toBe('General');
+        });
+
+        it('should return channelName - teamName when isDuplicateChannel is true', () => {
+            const result = formatViewTitle(
+                {channelName: 'General', teamName: 'Engineering', serverName: 'Test Server'},
+                undefined,
+                true,
+                ViewType.TAB,
+            );
+            expect(result).toBe('General - Engineering');
+        });
+
+        it('should return channelName without team when duplicate but no teamName', () => {
+            const result = formatViewTitle(
+                {channelName: 'General', serverName: 'Test Server'},
+                undefined,
+                true,
+                ViewType.TAB,
+            );
+            expect(result).toBe('General');
+        });
+    });
+
+    describe('with ViewType.WINDOW', () => {
+        it('should prefix serverName for channel title', () => {
+            const result = formatViewTitle(
+                {channelName: 'General', teamName: 'Engineering', serverName: 'Test Server'},
+                undefined,
+                false,
+                ViewType.WINDOW,
+            );
+            expect(result).toBe('Test Server - General');
+        });
+
+        it('should prefix serverName for team-only title', () => {
+            const result = formatViewTitle(
+                {teamName: 'Engineering', serverName: 'Test Server'},
+                undefined,
+                false,
+                ViewType.WINDOW,
+            );
+            expect(result).toBe('Test Server - Engineering');
+        });
+
+        it('should prefix serverName for serverName-only title', () => {
+            const result = formatViewTitle(
+                {serverName: 'Test Server'},
+                undefined,
+                false,
+                ViewType.WINDOW,
+            );
+            expect(result).toBe('Test Server - Test Server');
+        });
+
+        it('should prefix serverName for duplicate channel title', () => {
+            const result = formatViewTitle(
+                {channelName: 'General', teamName: 'Engineering', serverName: 'Test Server'},
+                undefined,
+                true,
+                ViewType.WINDOW,
+            );
+            expect(result).toBe('Test Server - General - Engineering');
         });
     });
 });
