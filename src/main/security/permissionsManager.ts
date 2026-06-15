@@ -2,6 +2,7 @@
 // See LICENSE.txt for license information.
 
 import type {
+    BrowserWindow,
     FilesystemPermissionRequest,
     IpcMainInvokeEvent,
     MediaAccessPermissionRequest,
@@ -142,24 +143,13 @@ export class PermissionsManager extends JsonFileManager<PermissionsByOrigin> {
             return false;
         }
 
-        let serverURL: URL | undefined;
-        if (CallsWidgetWindow.isCallsWidget(webContentsId)) {
-            serverURL = CallsWidgetWindow.getViewURL();
-        } else {
-            const view = WebContentsManager.getViewByWebContentsId(webContentsId);
-            if (!view) {
-                return false;
-            }
-            serverURL = WebContentsManager.getServerURLByViewId(view.id);
-        }
-
+        const serverURL = this.resolveServerURL(webContentsId);
         if (!serverURL) {
             return false;
         }
 
         // For GPO servers, we always allow permissions since they are trusted
-        const serverHref = serverURL.href;
-        if (Config.registryData?.servers?.some((s) => parseURL(s.url)?.href === serverHref)) {
+        if (this.isGPOServer(serverURL)) {
             return true;
         }
 
@@ -174,73 +164,92 @@ export class PermissionsManager extends JsonFileManager<PermissionsByOrigin> {
 
         // For certain permission types, we need to confirm with the user
         if (authorizablePermissionTypes.includes(permission) || isExternalFullscreen) {
-            const currentPermission = this.json[parsedURL.origin]?.[permission];
-
-            // If previously allowed, just allow
-            if (currentPermission?.allowed) {
-                return true;
-            }
-
-            // If denied permanently, deny
-            if (currentPermission?.alwaysDeny) {
-                return false;
-            }
-
             if (!mainWindow) {
                 return false;
             }
-
-            // Make sure we don't pop multiple dialogs for the same permission check
-            const permissionKey = `${parsedURL.origin}:${permission}`;
-            if (this.inflightPermissionChecks.has(permissionKey)) {
-                return this.inflightPermissionChecks.get(permissionKey)!;
-            }
-
-            const promise = new Promise<boolean>((resolve) => {
-                if (process.env.NODE_ENV === 'test') {
-                    resolve(false);
-                    return;
-                }
-
-                // Show the dialog to ask the user
-                dialog.showMessageBox(mainWindow, {
-                    title: localizeMessage('main.permissionsManager.checkPermission.dialog.title', 'Permission Requested'),
-                    message: localizeMessage(`main.permissionsManager.checkPermission.dialog.message.${permission}`, '{appName} ({url}) is requesting the "{permission}" permission.', {appName: app.name, url: parsedURL.origin, permission, externalURL: details.externalURL}),
-                    detail: localizeMessage(`main.permissionsManager.checkPermission.dialog.detail.${permission}`, 'Would you like to grant {appName} this permission?', {appName: app.name}),
-                    type: 'question',
-                    buttons: [
-                        localizeMessage('label.deny', 'Deny'),
-                        localizeMessage('label.denyPermanently', 'Deny Permanently'),
-                        localizeMessage('label.allow', 'Allow'),
-                    ],
-                }).then(({response}) => {
-                    // Save their response
-                    const newPermission = {
-                        allowed: response === 2,
-                        alwaysDeny: (response === 1) ? true : undefined,
-                    };
-                    this.json[parsedURL.origin] = {
-                        ...this.json[parsedURL.origin],
-                        [permission]: newPermission,
-                    };
-                    this.writeToFile();
-
-                    this.inflightPermissionChecks.delete(permissionKey);
-
-                    if (response < 2) {
-                        resolve(false);
-                    }
-
-                    resolve(true);
-                });
-            });
-
-            this.inflightPermissionChecks.set(permissionKey, promise);
-            return promise;
+            return this.showPermissionDialog(mainWindow, parsedURL, permission, details);
         }
 
         // We've checked everything so we're okay to grant the remaining cases
         return true;
+    };
+
+    private resolveServerURL = (webContentsId: number): URL | undefined => {
+        if (CallsWidgetWindow.isCallsWidget(webContentsId)) {
+            return CallsWidgetWindow.getViewURL() ?? undefined;
+        }
+        const view = WebContentsManager.getViewByWebContentsId(webContentsId);
+        if (!view) {
+            return undefined;
+        }
+        return WebContentsManager.getServerURLByViewId(view.id) ?? undefined;
+    };
+
+    private isGPOServer = (serverURL: URL): boolean => {
+        return Boolean(Config.registryData?.servers?.some((s) => parseURL(s.url)?.href === serverURL.href));
+    };
+
+    private showPermissionDialog = (
+        mainWindow: BrowserWindow,
+        parsedURL: URL,
+        permission: string,
+        details: PermissionRequestHandlerHandlerDetails,
+    ): Promise<boolean> => {
+        const currentPermission = this.json[parsedURL.origin]?.[permission];
+
+        // If previously allowed, just allow
+        if (currentPermission?.allowed) {
+            return Promise.resolve(true);
+        }
+
+        // If denied permanently, deny
+        if (currentPermission?.alwaysDeny) {
+            return Promise.resolve(false);
+        }
+
+        // Make sure we don't pop multiple dialogs for the same permission check
+        const permissionKey = `${parsedURL.origin}:${permission}`;
+        if (this.inflightPermissionChecks.has(permissionKey)) {
+            return this.inflightPermissionChecks.get(permissionKey)!;
+        }
+
+        const promise = new Promise<boolean>((resolve) => {
+            if (process.env.NODE_ENV === 'test') {
+                resolve(false);
+                return;
+            }
+
+            // Show the dialog to ask the user
+            dialog.showMessageBox(mainWindow, {
+                title: localizeMessage('main.permissionsManager.checkPermission.dialog.title', 'Permission Requested'),
+                message: localizeMessage(`main.permissionsManager.checkPermission.dialog.message.${permission}`, '{appName} ({url}) is requesting the "{permission}" permission.', {appName: app.name, url: parsedURL.origin, permission, externalURL: details.externalURL}),
+                detail: localizeMessage(`main.permissionsManager.checkPermission.dialog.detail.${permission}`, 'Would you like to grant {appName} this permission?', {appName: app.name}),
+                type: 'question',
+                buttons: [
+                    localizeMessage('label.deny', 'Deny'),
+                    localizeMessage('label.denyPermanently', 'Deny Permanently'),
+                    localizeMessage('label.allow', 'Allow'),
+                ],
+            }).then(({response}) => {
+                // Save their response
+                const newPermission = {
+                    allowed: response === 2,
+                    alwaysDeny: (response === 1) ? true : undefined,
+                };
+                this.json[parsedURL.origin] = {
+                    ...this.json[parsedURL.origin],
+                    [permission]: newPermission,
+                };
+                this.writeToFile();
+
+                this.inflightPermissionChecks.delete(permissionKey);
+
+                resolve(response >= 2);
+            });
+        });
+
+        this.inflightPermissionChecks.set(permissionKey, promise);
+        return promise;
     };
 
     private openWindowsCameraPreferences = () => shell.openExternal('ms-settings:privacy-webcam');
