@@ -15,7 +15,7 @@ import {
 import ServerManager from 'common/servers/serverManager';
 import {ViewType} from 'common/views/MattermostView';
 
-import {ViewManager} from './viewManager';
+import {ViewManager, formatViewTitle} from './viewManager';
 
 jest.mock('common/servers/serverManager', () => {
     const EventEmitter = jest.requireActual('events');
@@ -369,61 +369,6 @@ describe('ViewManager', () => {
             expect(result).toBe('');
         });
 
-        it('should use titleTemplate when available', () => {
-            const view = viewManager.createView(mockServer, ViewType.TAB);
-            view.props = {
-                titleTemplate: '{channelName} - {teamName} - {serverName}',
-            };
-            viewManager.updateViewTitle(view.id, 'Test Channel', 'Test Team');
-
-            const result = viewManager.getViewTitle(view.id);
-            expect(result).toBe('Test Channel - Test Team - Test Server');
-        });
-
-        it('should handle titleTemplate with missing values', () => {
-            const view = viewManager.createView(mockServer, ViewType.TAB);
-            view.props = {
-                titleTemplate: '{channelName} - {teamName} - {serverName}',
-            };
-
-            // Only set channelName, leave teamName undefined
-            viewManager.updateViewTitle(view.id, 'Test Channel');
-
-            const result = viewManager.getViewTitle(view.id);
-            expect(result).toBe('Test Channel -  - Test Server');
-        });
-
-        it('should return channelName when only channelName is set', () => {
-            const view = viewManager.createView(mockServer, ViewType.TAB);
-            viewManager.updateViewTitle(view.id, 'Test Channel');
-
-            const result = viewManager.getViewTitle(view.id);
-            expect(result).toBe('Test Channel');
-        });
-
-        it('should return teamName when only teamName is set', () => {
-            const view = viewManager.createView(mockServer, ViewType.TAB);
-            viewManager.updateViewTitle(view.id, undefined, 'Test Team');
-
-            const result = viewManager.getViewTitle(view.id);
-            expect(result).toBe('Test Team');
-        });
-
-        it('should return serverName when neither channelName nor teamName is set', () => {
-            const view = viewManager.createView(mockServer, ViewType.TAB);
-
-            const result = viewManager.getViewTitle(view.id);
-            expect(result).toBe('Test Server');
-        });
-
-        it('should return channelName when channelName and teamName are set but no duplicates exist', () => {
-            const view = viewManager.createView(mockServer, ViewType.TAB);
-            viewManager.updateViewTitle(view.id, 'Test Channel', 'Test Team');
-
-            const result = viewManager.getViewTitle(view.id);
-            expect(result).toBe('Test Channel');
-        });
-
         it('should return channelName - teamName when duplicate channelNames exist across views (intended behavior)', () => {
             const view1 = viewManager.createView(mockServer, ViewType.TAB);
             const view2 = viewManager.createView(otherServer, ViewType.TAB);
@@ -444,50 +389,119 @@ describe('ViewManager', () => {
             const result = viewManager.getViewTitle(view.id);
             expect(result).toBe('Test Channel');
         });
+    });
+});
 
-        it('should prefix server name for window type views', () => {
-            const view = viewManager.createView(mockServer, ViewType.WINDOW);
-            viewManager.updateViewTitle(view.id, 'Test Channel', 'Test Team');
-
-            const result = viewManager.getViewTitle(view.id);
-            expect(result).toBe('Test Server - Test Channel');
+describe('formatViewTitle', () => {
+    it('should use titleTemplate when available', () => {
+        const result = formatViewTitle({
+            title: {channelName: 'Test Channel', teamName: 'Test Team', serverName: 'Test Server'},
+            titleTemplate: '{channelName} - {teamName} - {serverName}',
+            viewType: ViewType.TAB,
+            isDuplicateChannel: false,
         });
+        expect(result).toBe('Test Channel - Test Team - Test Server');
+    });
 
-        it('should prefix server name for window type views with only teamName', () => {
-            const view = viewManager.createView(mockServer, ViewType.WINDOW);
-            viewManager.updateViewTitle(view.id, undefined, 'Test Team');
-
-            const result = viewManager.getViewTitle(view.id);
-            expect(result).toBe('Test Server - Test Team');
+    it('should handle titleTemplate with missing values', () => {
+        const result = formatViewTitle({
+            title: {channelName: 'Test Channel', serverName: 'Test Server'},
+            titleTemplate: '{channelName} - {teamName} - {serverName}',
+            viewType: ViewType.TAB,
+            isDuplicateChannel: false,
         });
+        expect(result).toBe('Test Channel -  - Test Server');
+    });
 
-        it('should prefix server name for window type views with only serverName', () => {
-            const view = viewManager.createView(mockServer, ViewType.WINDOW);
-
-            const result = viewManager.getViewTitle(view.id);
-            expect(result).toBe('Test Server - Test Server');
+    it('should handle complex titleTemplate with all placeholders', () => {
+        const result = formatViewTitle({
+            title: {channelName: 'General', teamName: 'Engineering', serverName: 'Test Server'},
+            titleTemplate: '[{serverName}] {teamName} > {channelName}',
+            viewType: ViewType.TAB,
+            isDuplicateChannel: false,
         });
+        expect(result).toBe('[Test Server] Engineering > General');
+    });
 
-        it('should handle complex titleTemplate with all placeholders', () => {
-            const view = viewManager.createView(mockServer, ViewType.TAB);
-            view.props = {
-                titleTemplate: '[{serverName}] {teamName} > {channelName}',
-            };
-            viewManager.updateViewTitle(view.id, 'General', 'Engineering');
-
-            const result = viewManager.getViewTitle(view.id);
-            expect(result).toBe('[Test Server] Engineering > General');
+    it('should handle titleTemplate with no placeholders', () => {
+        const result = formatViewTitle({
+            title: {channelName: 'Test Channel', teamName: 'Test Team', serverName: 'Test Server'},
+            titleTemplate: 'Static Title',
+            viewType: ViewType.TAB,
+            isDuplicateChannel: false,
         });
+        expect(result).toBe('Static Title');
+    });
 
-        it('should handle titleTemplate with no placeholders', () => {
-            const view = viewManager.createView(mockServer, ViewType.TAB);
-            view.props = {
-                titleTemplate: 'Static Title',
-            };
-            viewManager.updateViewTitle(view.id, 'Test Channel', 'Test Team');
-
-            const result = viewManager.getViewTitle(view.id);
-            expect(result).toBe('Static Title');
+    it('should return channelName when only channelName is set', () => {
+        const result = formatViewTitle({
+            title: {channelName: 'Test Channel', serverName: 'Test Server'},
+            viewType: ViewType.TAB,
+            isDuplicateChannel: false,
         });
+        expect(result).toBe('Test Channel');
+    });
+
+    it('should return teamName when only teamName is set', () => {
+        const result = formatViewTitle({
+            title: {teamName: 'Test Team', serverName: 'Test Server'},
+            viewType: ViewType.TAB,
+            isDuplicateChannel: false,
+        });
+        expect(result).toBe('Test Team');
+    });
+
+    it('should return serverName when neither channelName nor teamName is set', () => {
+        const result = formatViewTitle({
+            title: {serverName: 'Test Server'},
+            viewType: ViewType.TAB,
+            isDuplicateChannel: false,
+        });
+        expect(result).toBe('Test Server');
+    });
+
+    it('should return channelName when channelName and teamName are set but no duplicate', () => {
+        const result = formatViewTitle({
+            title: {channelName: 'Test Channel', teamName: 'Test Team', serverName: 'Test Server'},
+            viewType: ViewType.TAB,
+            isDuplicateChannel: false,
+        });
+        expect(result).toBe('Test Channel');
+    });
+
+    it('should return channelName - teamName when isDuplicateChannel is true', () => {
+        const result = formatViewTitle({
+            title: {channelName: 'Test Channel', teamName: 'Test Team', serverName: 'Test Server'},
+            viewType: ViewType.TAB,
+            isDuplicateChannel: true,
+        });
+        expect(result).toBe('Test Channel - Test Team');
+    });
+
+    it('should prefix server name for window type views', () => {
+        const result = formatViewTitle({
+            title: {channelName: 'Test Channel', teamName: 'Test Team', serverName: 'Test Server'},
+            viewType: ViewType.WINDOW,
+            isDuplicateChannel: false,
+        });
+        expect(result).toBe('Test Server - Test Channel');
+    });
+
+    it('should prefix server name for window type views with only teamName', () => {
+        const result = formatViewTitle({
+            title: {teamName: 'Test Team', serverName: 'Test Server'},
+            viewType: ViewType.WINDOW,
+            isDuplicateChannel: false,
+        });
+        expect(result).toBe('Test Server - Test Team');
+    });
+
+    it('should prefix server name for window type views with only serverName', () => {
+        const result = formatViewTitle({
+            title: {serverName: 'Test Server'},
+            viewType: ViewType.WINDOW,
+            isDuplicateChannel: false,
+        });
+        expect(result).toBe('Test Server - Test Server');
     });
 });

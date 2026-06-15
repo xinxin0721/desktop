@@ -24,6 +24,40 @@ import {MattermostView, ViewType} from 'common/views/MattermostView';
 
 const log = new Logger('ViewManager');
 
+export function formatViewTitle(params: {
+    title: {channelName?: string; teamName?: string; serverName: string};
+    titleTemplate?: string;
+    viewType: ViewType;
+    isDuplicateChannel: boolean;
+}): string {
+    const {title, titleTemplate, viewType, isDuplicateChannel} = params;
+    const {channelName, teamName, serverName} = title;
+
+    if (titleTemplate) {
+        return titleTemplate.
+            replace('{channelName}', channelName ?? '').
+            replace('{teamName}', teamName ?? '').
+            replace('{serverName}', serverName ?? '');
+    }
+
+    let result = '';
+    if (channelName) {
+        if (teamName && isDuplicateChannel) {
+            result = `${channelName} - ${teamName}`;
+        } else {
+            result = channelName;
+        }
+    } else {
+        result = teamName ?? serverName;
+    }
+
+    if (viewType === ViewType.WINDOW) {
+        result = `${serverName} - ${result}`;
+    }
+
+    return result;
+}
+
 export class ViewManager extends EventEmitter {
     private views: Map<string, MattermostView>;
     private serverPrimaryViews: Map<string, string>;
@@ -48,31 +82,18 @@ export class ViewManager extends EventEmitter {
         if (!view) {
             return '';
         }
-        const {channelName, teamName, serverName} = view.title;
 
-        if (view.props?.titleTemplate) {
-            return view.props.titleTemplate.
-                replace('{channelName}', channelName ?? '').
-                replace('{teamName}', teamName ?? '').
-                replace('{serverName}', serverName ?? '');
-        }
+        const isDuplicateChannel = Boolean(
+            view.title.channelName &&
+            [...this.views.values()].some((v) => v.id !== view.id && v.title.channelName === view.title.channelName),
+        );
 
-        let title = '';
-        if (channelName) {
-            if (teamName && [...this.views.values()].some((v) => v.id !== view.id && v.title.channelName === channelName)) {
-                title = `${channelName} - ${teamName}`;
-            } else {
-                title = channelName;
-            }
-        } else {
-            title = teamName ?? serverName;
-        }
-
-        if (view.type === ViewType.WINDOW) {
-            title = `${serverName} - ${title}`;
-        }
-
-        return title;
+        return formatViewTitle({
+            title: view.title,
+            titleTemplate: view.props?.titleTemplate,
+            viewType: view.type,
+            isDuplicateChannel,
+        });
     };
 
     getViewsByServerId = (serverId: string) => {
