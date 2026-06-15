@@ -49,6 +49,9 @@ const supportedPermissionTypes = [
     'screenShare',
 ];
 
+// allowed media types for getMediaAccessStatus
+const allowedMediaTypes = ['microphone', 'camera', 'screen'];
+
 // permissions that require a dialog
 const authorizablePermissionTypes = [
     'media',
@@ -245,7 +248,12 @@ export class PermissionsManager extends JsonFileManager<PermissionsByOrigin> {
 
     private openWindowsCameraPreferences = () => shell.openExternal('ms-settings:privacy-webcam');
     private openWindowsMicrophonePreferences = () => shell.openExternal('ms-settings:privacy-microphone');
-    private handleGetMediaAccessStatus = (event: IpcMainInvokeEvent, mediaType: 'microphone' | 'camera' | 'screen') => systemPreferences.getMediaAccessStatus(mediaType);
+    private handleGetMediaAccessStatus = (event: IpcMainInvokeEvent, mediaType: 'microphone' | 'camera' | 'screen') => {
+        if (!allowedMediaTypes.includes(mediaType)) {
+            return undefined;
+        }
+        return systemPreferences.getMediaAccessStatus(mediaType);
+    };
 }
 
 t('main.permissionsManager.checkPermission.dialog.message.media');

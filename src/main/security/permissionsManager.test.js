@@ -131,6 +131,60 @@ describe('main/PermissionsManager', () => {
         expect(shell.openExternal).toHaveBeenCalledWith('ms-settings:privacy-microphone');
     });
 
+    describe('handleGetMediaAccessStatus', () => {
+        beforeEach(() => {
+            systemPreferences.getMediaAccessStatus.mockClear();
+        });
+
+        it('should return status for microphone', () => {
+            systemPreferences.getMediaAccessStatus.mockReturnValue('granted');
+            const permissionsManager = new PermissionsManager('anyfile.json');
+            const {ipcMain} = require('electron');
+            const handler = ipcMain.handle.mock.calls.find(([ch]) => ch === 'get-media-access-status')?.[1];
+            const result = handler({}, 'microphone');
+            expect(systemPreferences.getMediaAccessStatus).toHaveBeenCalledWith('microphone');
+            expect(result).toBe('granted');
+        });
+
+        it('should return status for camera', () => {
+            systemPreferences.getMediaAccessStatus.mockReturnValue('denied');
+            const permissionsManager = new PermissionsManager('anyfile.json');
+            const {ipcMain} = require('electron');
+            const handler = ipcMain.handle.mock.calls.find(([ch]) => ch === 'get-media-access-status')?.[1];
+            const result = handler({}, 'camera');
+            expect(systemPreferences.getMediaAccessStatus).toHaveBeenCalledWith('camera');
+            expect(result).toBe('denied');
+        });
+
+        it('should return status for screen', () => {
+            systemPreferences.getMediaAccessStatus.mockReturnValue('not-determined');
+            const permissionsManager = new PermissionsManager('anyfile.json');
+            const {ipcMain} = require('electron');
+            const handler = ipcMain.handle.mock.calls.find(([ch]) => ch === 'get-media-access-status')?.[1];
+            const result = handler({}, 'screen');
+            expect(systemPreferences.getMediaAccessStatus).toHaveBeenCalledWith('screen');
+            expect(result).toBe('not-determined');
+        });
+
+        it('should return undefined for invalid mediaType and not call systemPreferences', () => {
+            const permissionsManager = new PermissionsManager('anyfile.json');
+            const {ipcMain} = require('electron');
+            const handler = ipcMain.handle.mock.calls.find(([ch]) => ch === 'get-media-access-status')?.[1];
+            const result = handler({}, 'invalid-type');
+            expect(systemPreferences.getMediaAccessStatus).not.toHaveBeenCalled();
+            expect(result).toBeUndefined();
+        });
+
+        it('should return undefined for empty string mediaType', () => {
+            const permissionsManager = new PermissionsManager('anyfile.json');
+            const {ipcMain} = require('electron');
+            const handler = ipcMain.handle.mock.calls.find(([ch]) => ch === 'get-media-access-status')?.[1];
+            const result = handler({}, '');
+            expect(systemPreferences.getMediaAccessStatus).not.toHaveBeenCalled();
+            expect(result).toBeUndefined();
+        });
+    });
+
     describe('handlePermissionRequest', () => {
         const env = process.env;
 
