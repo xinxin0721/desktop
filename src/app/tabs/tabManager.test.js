@@ -101,6 +101,7 @@ jest.mock('common/views/viewManager', () => {
         createView: jest.fn(),
         removeView: jest.fn(),
         isPrimaryView: jest.fn(),
+        getViewsByServerId: jest.fn(() => []),
         getViewLog: jest.fn(() => ({
             debug: jest.fn(),
         })),
@@ -170,6 +171,7 @@ describe('TabManager', () => {
 
         ViewManager.getView.mockReturnValue(mockView);
         ViewManager.isPrimaryView.mockReturnValue(false);
+        ViewManager.getViewsByServerId.mockReturnValue([]);
 
         ServerManager.getCurrentServerId.mockReturnValue('test-server-id');
         ServerManager.getServer.mockReturnValue(mockServer);
@@ -290,10 +292,122 @@ describe('TabManager', () => {
             const emitSpy = jest.spyOn(tabManager, 'emit');
             const viewIds = ['tab1', 'tab2', 'tab3'];
 
+            ViewManager.getView.mockImplementation((id) => {
+                if (['tab1', 'tab2', 'tab3'].includes(id)) {
+                    return {id, serverId: 'test-server-id', type: ViewType.TAB};
+                }
+                return null;
+            });
+            ViewManager.getViewsByServerId.mockReturnValue([
+                {id: 'tab1', serverId: 'test-server-id', type: ViewType.TAB},
+                {id: 'tab2', serverId: 'test-server-id', type: ViewType.TAB},
+                {id: 'tab3', serverId: 'test-server-id', type: ViewType.TAB},
+            ]);
+
             tabManager.updateTabOrder('test-server-id', viewIds);
 
             expect(tabManager.tabOrder.get('test-server-id')).toEqual(viewIds);
             expect(emitSpy).toHaveBeenCalledWith(TAB_ORDER_UPDATED, 'test-server-id', viewIds);
+        });
+
+        it('should filter out stale (non-existent) view ids', () => {
+            const emitSpy = jest.spyOn(tabManager, 'emit');
+
+            ViewManager.getView.mockImplementation((id) => {
+                if (['tab1', 'tab3'].includes(id)) {
+                    return {id, serverId: 'test-server-id', type: ViewType.TAB};
+                }
+                return null;
+            });
+            ViewManager.getViewsByServerId.mockReturnValue([
+                {id: 'tab1', serverId: 'test-server-id', type: ViewType.TAB},
+                {id: 'tab3', serverId: 'test-server-id', type: ViewType.TAB},
+            ]);
+
+            tabManager.updateTabOrder('test-server-id', ['tab1', 'stale-id', 'tab3']);
+
+            expect(tabManager.tabOrder.get('test-server-id')).toEqual(['tab1', 'tab3']);
+            expect(emitSpy).toHaveBeenCalledWith(TAB_ORDER_UPDATED, 'test-server-id', ['tab1', 'tab3']);
+            expect(MainWindow.window.sendToRenderer).toHaveBeenCalledWith(TAB_ORDER_UPDATED, 'test-server-id', ['tab1', 'tab3']);
+        });
+
+        it('should filter out foreign server view ids', () => {
+            const emitSpy = jest.spyOn(tabManager, 'emit');
+
+            ViewManager.getView.mockImplementation((id) => {
+                if (id === 'tab1') {
+                    return {id, serverId: 'test-server-id', type: ViewType.TAB};
+                }
+                if (id === 'foreign-tab') {
+                    return {id, serverId: 'other-server-id', type: ViewType.TAB};
+                }
+                if (id === 'tab3') {
+                    return {id, serverId: 'test-server-id', type: ViewType.TAB};
+                }
+                return null;
+            });
+            ViewManager.getViewsByServerId.mockReturnValue([
+                {id: 'tab1', serverId: 'test-server-id', type: ViewType.TAB},
+                {id: 'tab3', serverId: 'test-server-id', type: ViewType.TAB},
+            ]);
+
+            tabManager.updateTabOrder('test-server-id', ['tab1', 'foreign-tab', 'tab3']);
+
+            expect(tabManager.tabOrder.get('test-server-id')).toEqual(['tab1', 'tab3']);
+            expect(emitSpy).toHaveBeenCalledWith(TAB_ORDER_UPDATED, 'test-server-id', ['tab1', 'tab3']);
+        });
+
+        it('should append missing server tabs to the end', () => {
+            const emitSpy = jest.spyOn(tabManager, 'emit');
+
+            ViewManager.getView.mockImplementation((id) => {
+                if (['tab1', 'tab2', 'tab3'].includes(id)) {
+                    return {id, serverId: 'test-server-id', type: ViewType.TAB};
+                }
+                return null;
+            });
+            ViewManager.getViewsByServerId.mockReturnValue([
+                {id: 'tab1', serverId: 'test-server-id', type: ViewType.TAB},
+                {id: 'tab2', serverId: 'test-server-id', type: ViewType.TAB},
+                {id: 'tab3', serverId: 'test-server-id', type: ViewType.TAB},
+            ]);
+
+            // Only tab1 and tab3 in the input, tab2 is missing
+            tabManager.updateTabOrder('test-server-id', ['tab1', 'tab3']);
+
+            expect(tabManager.tabOrder.get('test-server-id')).toEqual(['tab1', 'tab3', 'tab2']);
+            expect(emitSpy).toHaveBeenCalledWith(TAB_ORDER_UPDATED, 'test-server-id', ['tab1', 'tab3', 'tab2']);
+        });
+
+        it('should handle combined stale, foreign, and missing ids', () => {
+            const emitSpy = jest.spyOn(tabManager, 'emit');
+
+            ViewManager.getView.mockImplementation((id) => {
+                if (id === 'tab1') {
+                    return {id, serverId: 'test-server-id', type: ViewType.TAB};
+                }
+                if (id === 'foreign-tab') {
+                    return {id, serverId: 'other-server-id', type: ViewType.TAB};
+                }
+                if (id === 'tab2') {
+                    return {id, serverId: 'test-server-id', type: ViewType.TAB};
+                }
+                if (id === 'tab3') {
+                    return {id, serverId: 'test-server-id', type: ViewType.TAB};
+                }
+                return null;
+            });
+            ViewManager.getViewsByServerId.mockReturnValue([
+                {id: 'tab1', serverId: 'test-server-id', type: ViewType.TAB},
+                {id: 'tab2', serverId: 'test-server-id', type: ViewType.TAB},
+                {id: 'tab3', serverId: 'test-server-id', type: ViewType.TAB},
+            ]);
+
+            // stale-id doesn't exist, foreign-tab belongs to another server, tab3 is missing from input
+            tabManager.updateTabOrder('test-server-id', ['tab1', 'stale-id', 'foreign-tab', 'tab2']);
+
+            expect(tabManager.tabOrder.get('test-server-id')).toEqual(['tab1', 'tab2', 'tab3']);
+            expect(emitSpy).toHaveBeenCalledWith(TAB_ORDER_UPDATED, 'test-server-id', ['tab1', 'tab2', 'tab3']);
         });
     });
 

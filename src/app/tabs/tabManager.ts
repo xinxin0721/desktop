@@ -144,11 +144,29 @@ export class TabManager extends EventEmitter {
 
         if (viewIds.length === 0) {
             this.tabOrder.delete(serverId);
-        } else {
-            this.tabOrder.set(serverId, viewIds);
+            this.emit(TAB_ORDER_UPDATED, serverId, viewIds);
+            MainWindow.window?.sendToRenderer(TAB_ORDER_UPDATED, serverId, viewIds);
+            return;
         }
-        this.emit(TAB_ORDER_UPDATED, serverId, viewIds);
-        MainWindow.window?.sendToRenderer(TAB_ORDER_UPDATED, serverId, viewIds);
+
+        // Sanitize: only keep view ids that still exist, belong to this server, and are TAB type
+        const sanitized = viewIds.filter((id) => {
+            const view = ViewManager.getView(id);
+            return view !== undefined && view !== null && view.serverId === serverId && view.type === ViewType.TAB;
+        });
+
+        // Append any existing TAB views for this server that weren't in the input list
+        const sanitizedSet = new Set(sanitized);
+        const serverTabViews = ViewManager.getViewsByServerId(serverId).filter((v) => v.type === ViewType.TAB);
+        for (const view of serverTabViews) {
+            if (!sanitizedSet.has(view.id)) {
+                sanitized.push(view.id);
+            }
+        }
+
+        this.tabOrder.set(serverId, sanitized);
+        this.emit(TAB_ORDER_UPDATED, serverId, sanitized);
+        MainWindow.window?.sendToRenderer(TAB_ORDER_UPDATED, serverId, sanitized);
     };
 
     focusCurrentTab = () => {
