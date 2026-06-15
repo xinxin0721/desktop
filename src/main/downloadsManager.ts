@@ -265,7 +265,7 @@ export class DownloadsManager extends JsonFileManager<DownloadedItems> {
         log.debug('showFileInFolder', 'NO_DOWNLOAD_LOCATION');
     };
 
-    openFile = (item?: DownloadedItem) => {
+    openFile = async (item?: DownloadedItem) => {
         log.debug('openFile');
 
         if (!item) {
@@ -278,16 +278,23 @@ export class DownloadsManager extends JsonFileManager<DownloadedItems> {
         }
 
         if (fs.existsSync(item.location)) {
-            let func;
+            let stopAccessingResource: (() => void) | undefined;
             const bookmark = this.bookmarks.get(this.getDownloadedFileId(item));
             if (bookmark) {
-                func = app.startAccessingSecurityScopedResource(bookmark.bookmark);
+                stopAccessingResource = app.startAccessingSecurityScopedResource(bookmark.bookmark);
             }
-            shell.openPath(item.location).catch((err) => {
+            try {
+                const err = await shell.openPath(item.location);
+                if (err) {
+                    log.debug('openFileError', {err});
+                    this.showFileInFolder(item);
+                }
+            } catch (err) {
                 log.debug('openFileError', {err});
                 this.showFileInFolder(item);
-            });
-            func?.();
+            } finally {
+                stopAccessingResource?.();
+            }
         } else {
             log.debug('openFile', 'COULD_NOT_OPEN_FILE');
             this.markFileAsDeleted(item);

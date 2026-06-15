@@ -3,7 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 
-import {shell} from 'electron';
+import {shell, app} from 'electron';
 import {getDoNotDisturb as getDarwinDoNotDisturb} from 'macos-notification-state';
 
 import Config from 'common/config';
@@ -29,6 +29,7 @@ jest.mock('electron', () => {
         app: {
             getAppPath: jest.fn(),
             getPath: jest.fn(() => '/valid/downloads/path'),
+            startAccessingSecurityScopedResource: jest.fn(),
         },
         WebContentsView: jest.fn().mockImplementation(() => ({
             webContents: {
@@ -273,6 +274,90 @@ describe('main/downloadsManager', () => {
         Config.canUpgrade = false;
         dl.init();
         expect(dl.hasUpdate()).toBe(false);
+    });
+
+    describe('openFile', () => {
+        const stopAccessingResource = jest.fn();
+        const openFileItem = {
+            addedAt: 1662545584346,
+            filename: 'file.txt',
+            mimeType: 'text/plain',
+            location: locationMock,
+            progress: 100,
+            receivedBytes: 5425,
+            state: 'completed',
+            totalBytes: 5425,
+            type: 'file',
+        };
+
+        beforeEach(() => {
+            stopAccessingResource.mockClear();
+            shell.openPath.mockReset();
+            shell.showItemInFolder.mockClear();
+            app.startAccessingSecurityScopedResource.mockReturnValue(stopAccessingResource);
+            path.parse.mockImplementation(() => ({base: 'file.txt'}));
+        });
+
+        it('should keep bookmark access until shell.openPath resolves', async () => {
+            const dl = new DownloadsManager({});
+            dl.bookmarks.set('file.txt', {originalPath: locationMock, bookmark: 'bm-data'});
+            fs.existsSync.mockReturnValueOnce(true);
+
+            let resolveOpen;
+            shell.openPath.mockReturnValue(new Promise((r) => {
+                resolveOpen = r;
+            }));
+
+            const promise = dl.openFile(openFileItem);
+
+            expect(app.startAccessingSecurityScopedResource).toHaveBeenCalledWith('bm-data');
+            expect(stopAccessingResource).not.toHaveBeenCalled();
+
+            resolveOpen('');
+            await promise;
+
+            expect(stopAccessingResource).toHaveBeenCalledTimes(1);
+        });
+
+        it('should release bookmark and call showFileInFolder when shell.openPath returns an error', async () => {
+            const dl = new DownloadsManager({});
+            dl.bookmarks.set('file.txt', {originalPath: locationMock, bookmark: 'bm-data'});
+            fs.existsSync.mockReturnValueOnce(true); // openFile check
+            fs.existsSync.mockReturnValueOnce(true); // showFileInFolder check
+
+            shell.openPath.mockResolvedValue('Failed to open');
+
+            await dl.openFile(openFileItem);
+
+            expect(shell.showItemInFolder).toHaveBeenCalledWith(locationMock);
+            expect(stopAccessingResource).toHaveBeenCalledTimes(1);
+        });
+
+        it('should release bookmark when shell.openPath rejects', async () => {
+            const dl = new DownloadsManager({});
+            dl.bookmarks.set('file.txt', {originalPath: locationMock, bookmark: 'bm-data'});
+            fs.existsSync.mockReturnValueOnce(true); // openFile check
+            fs.existsSync.mockReturnValueOnce(true); // showFileInFolder check
+
+            shell.openPath.mockRejectedValue(new Error('crash'));
+
+            await dl.openFile(openFileItem);
+
+            expect(shell.showItemInFolder).toHaveBeenCalledWith(locationMock);
+            expect(stopAccessingResource).toHaveBeenCalledTimes(1);
+        });
+
+        it('should mark file as deleted when file does not exist', async () => {
+            const dl = new DownloadsManager({});
+            dl.downloads['file.txt'] = {...openFileItem};
+            fs.existsSync.mockReturnValue(false);
+            shell.openPath.mockResolvedValue('');
+
+            await dl.openFile(openFileItem);
+
+            expect(dl.downloads['file.txt'].state).toBe('deleted');
+            expect(shell.openPath).toHaveBeenCalledWith(downloadLocationMock);
+        });
     });
 });
 
