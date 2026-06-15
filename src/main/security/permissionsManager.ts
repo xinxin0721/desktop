@@ -245,7 +245,14 @@ export class PermissionsManager extends JsonFileManager<PermissionsByOrigin> {
 
     private openWindowsCameraPreferences = () => shell.openExternal('ms-settings:privacy-webcam');
     private openWindowsMicrophonePreferences = () => shell.openExternal('ms-settings:privacy-microphone');
-    private handleGetMediaAccessStatus = (event: IpcMainInvokeEvent, mediaType: 'microphone' | 'camera' | 'screen') => systemPreferences.getMediaAccessStatus(mediaType);
+    private handleGetMediaAccessStatus = (event: IpcMainInvokeEvent, mediaType: string) => {
+        const allowedMediaTypes = ['microphone', 'camera', 'screen'] as const;
+        if (!allowedMediaTypes.includes(mediaType as typeof allowedMediaTypes[number])) {
+            log.warn(`handleGetMediaAccessStatus: invalid mediaType "${mediaType}"`);
+            return undefined;
+        }
+        return systemPreferences.getMediaAccessStatus(mediaType as typeof allowedMediaTypes[number]);
+    };
 }
 
 t('main.permissionsManager.checkPermission.dialog.message.media');

@@ -1,7 +1,7 @@
 // Copyright (c) 2016-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
-import {dialog, shell, systemPreferences} from 'electron';
+import {dialog, ipcMain, shell, systemPreferences} from 'electron';
 
 import CallsWidgetWindow from 'app/callsWidgetWindow';
 import MainWindow from 'app/mainWindow/mainWindow';
@@ -398,6 +398,66 @@ describe('main/PermissionsManager', () => {
             );
             expect(cb).toHaveBeenCalledWith(false);
             expect(dialog.showMessageBox).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('handleGetMediaAccessStatus', () => {
+        let handleGetMediaAccessStatus;
+
+        beforeEach(() => {
+            jest.clearAllMocks();
+            systemPreferences.getMediaAccessStatus.mockReturnValue('granted');
+            new PermissionsManager('anyfile.json');
+            // Extract the handler registered via ipcMain.handle
+            const handleCall = ipcMain.handle.mock.calls.find(
+                (call) => call[0] === 'get-media-access-status',
+            );
+            handleGetMediaAccessStatus = handleCall[1];
+        });
+
+        it('should return status for microphone', () => {
+            systemPreferences.getMediaAccessStatus.mockReturnValue('denied');
+            const result = handleGetMediaAccessStatus({}, 'microphone');
+            expect(systemPreferences.getMediaAccessStatus).toHaveBeenCalledWith('microphone');
+            expect(result).toBe('denied');
+        });
+
+        it('should return status for camera', () => {
+            systemPreferences.getMediaAccessStatus.mockReturnValue('granted');
+            const result = handleGetMediaAccessStatus({}, 'camera');
+            expect(systemPreferences.getMediaAccessStatus).toHaveBeenCalledWith('camera');
+            expect(result).toBe('granted');
+        });
+
+        it('should return status for screen', () => {
+            systemPreferences.getMediaAccessStatus.mockReturnValue('not-determined');
+            const result = handleGetMediaAccessStatus({}, 'screen');
+            expect(systemPreferences.getMediaAccessStatus).toHaveBeenCalledWith('screen');
+            expect(result).toBe('not-determined');
+        });
+
+        it('should return undefined for invalid mediaType and not call systemPreferences', () => {
+            const result = handleGetMediaAccessStatus({}, 'invalidType');
+            expect(systemPreferences.getMediaAccessStatus).not.toHaveBeenCalled();
+            expect(result).toBeUndefined();
+        });
+
+        it('should return undefined for empty string mediaType', () => {
+            const result = handleGetMediaAccessStatus({}, '');
+            expect(systemPreferences.getMediaAccessStatus).not.toHaveBeenCalled();
+            expect(result).toBeUndefined();
+        });
+
+        it('should return undefined for null mediaType', () => {
+            const result = handleGetMediaAccessStatus({}, null);
+            expect(systemPreferences.getMediaAccessStatus).not.toHaveBeenCalled();
+            expect(result).toBeUndefined();
+        });
+
+        it('should return undefined for numeric mediaType', () => {
+            const result = handleGetMediaAccessStatus({}, 123);
+            expect(systemPreferences.getMediaAccessStatus).not.toHaveBeenCalled();
+            expect(result).toBeUndefined();
         });
     });
 });
