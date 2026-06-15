@@ -54,13 +54,16 @@ export class MattermostView {
             return server.initialLoadURL ?? server.url;
         }
 
-        // If the server URL is the root and the initial path starts with a slash, remove the slash
+        // Ensure exactly one slash between server URL and initial path
         let initialPath = this.initialPath;
-        if (server.url.pathname === '/' && this.initialPath.startsWith('/')) {
-            initialPath = this.initialPath.slice(1);
+        const serverStr = server.url.toString();
+        if (serverStr.endsWith('/') && initialPath.startsWith('/')) {
+            initialPath = initialPath.slice(1);
+        } else if (!serverStr.endsWith('/') && !initialPath.startsWith('/')) {
+            initialPath = '/' + initialPath;
         }
 
-        const url = parseURL(server.url.toString() + initialPath);
+        const url = parseURL(serverStr + initialPath);
         if (!url) {
             throw new Error(`URL for server ${this.serverId} is not valid`);
         }

@@ -106,6 +106,17 @@ describe('MattermostView', () => {
             expect(view.getLoadingURL().toString()).toBe('https://test.com/existing/channels/town-square');
         });
 
+        it('should append initial path without leading slash to existing pathname', () => {
+            const serverWithExistingPath = {
+                ...mockServer,
+                url: new URL('https://test.com/mattermost'),
+                initialLoadURL: new URL('https://test.com/mattermost'),
+            };
+            ServerManager.getServer.mockReturnValue(serverWithExistingPath);
+            const view = new MattermostView(serverWithExistingPath, ViewType.TAB, 'channels/town-square');
+            expect(view.getLoadingURL().toString()).toBe('https://test.com/mattermost/channels/town-square');
+        });
+
         it('should throw error when URL is not valid for existing pathname', () => {
             mockServer.url = new URL('https://test.com/existing');
             parseURL.mockReturnValue(null);
