@@ -3,9 +3,11 @@
 import fs from 'fs';
 import path from 'path';
 
-import {shell} from 'electron';
+import {ipcMain, shell} from 'electron';
 import {getDoNotDisturb as getDarwinDoNotDisturb} from 'macos-notification-state';
 
+import MainWindow from 'app/mainWindow/mainWindow';
+import {UPDATE_DOWNLOADS_DROPDOWN} from 'common/communication';
 import Config from 'common/config';
 import {APP_UPDATE_KEY} from 'common/constants';
 import {DownloadsManager} from 'main/downloadsManager';
@@ -153,6 +155,8 @@ const item1 = {
 describe('main/downloadsManager', () => {
     beforeEach(() => {
         getDarwinDoNotDisturb.mockReturnValue(false);
+        ipcMain.emit.mockClear();
+        MainWindow.sendToRenderer.mockClear();
     });
 
     it('should be initialized', () => {
@@ -177,6 +181,8 @@ describe('main/downloadsManager', () => {
             totalBytes: 4242,
             type: 'file',
         }});
+        expect(ipcMain.emit).toHaveBeenCalledWith(UPDATE_DOWNLOADS_DROPDOWN, true, dl.downloads);
+        expect(MainWindow.sendToRenderer).toHaveBeenCalledWith(UPDATE_DOWNLOADS_DROPDOWN, dl.downloads);
     });
 
     it('should monitor network to retrieve the file size of downloading items', () => {
@@ -210,6 +216,8 @@ describe('main/downloadsManager', () => {
         const dl = new DownloadsManager(JSON.stringify(downloadsJson));
         dl.clearDownloadsDropDown();
         expect(dl).toHaveProperty('downloads', {});
+        expect(ipcMain.emit).toHaveBeenCalledWith(UPDATE_DOWNLOADS_DROPDOWN, true, {});
+        expect(MainWindow.sendToRenderer).toHaveBeenCalledWith(UPDATE_DOWNLOADS_DROPDOWN, {});
     });
 
     it('should open downloads folder if file deleted', () => {
